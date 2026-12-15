@@ -3,7 +3,16 @@ import { isNotEmpty, useForm } from "@mantine/form";
 import { Month, Occasion } from "@occasions/types";
 import React from "react";
 import useEditOccasion from "../../hooks/use-edit-occasion";
-import { selectDayOptions, selectMonthOptions, selectOccassionOptions } from "../../types";
+import {
+  REMINDER_FIELD_DESCRIPTION,
+  REMINDER_FIELD_LABEL,
+  reminderToSelectValue,
+  selectDayOptions,
+  selectMonthOptions,
+  selectOccassionOptions,
+  selectReminderOptions,
+  selectValueToReminder,
+} from "../../types";
 import styles from "./styles.module.css";
 
 const EDIT_DIALOG_TITLE = "Edit an Occassion";
@@ -13,8 +22,10 @@ type TProps = {
   onClose: () => void;
 };
 
-type EditOccasionForm = Omit<Occasion, "userId" | "id" | "day"> & {
+// Select inputs hold strings, so day and remindDaysBefore are strings in the form.
+type EditOccasionForm = Omit<Occasion, "userId" | "id" | "day" | "remindDaysBefore"> & {
   day: string;
+  remindDaysBefore: string;
 };
 
 const EditOccasionDialog: React.FC<TProps> = ({ occasion, onClose }: TProps) => {
@@ -29,6 +40,7 @@ const EditOccasionDialog: React.FC<TProps> = ({ occasion, onClose }: TProps) => 
       occasionType: occasion.occasionType,
       month: occasion.month,
       day: String(occasion.day),
+      remindDaysBefore: reminderToSelectValue(occasion.remindDaysBefore),
     },
     onValuesChange(values) {
       console.log({ values });
@@ -59,7 +71,11 @@ const EditOccasionDialog: React.FC<TProps> = ({ occasion, onClose }: TProps) => 
 
   const handleSubmit = () => {
     console.log(form.values)
-    const payload= { ...form.values, day: Number(form.values.day)  }
+    const payload = {
+      ...form.values,
+      day: Number(form.values.day),
+      remindDaysBefore: selectValueToReminder(form.values.remindDaysBefore),
+    };
     const editData = { id: occasion.id, userId: occasion.userId, payload }
     
     editOccasion(editData)
@@ -101,6 +117,14 @@ const EditOccasionDialog: React.FC<TProps> = ({ occasion, onClose }: TProps) => 
             data={dayOptions}
             {...form.getInputProps("day")}
             withAsterisk
+          />
+          <Select
+            label={REMINDER_FIELD_LABEL}
+            description={REMINDER_FIELD_DESCRIPTION}
+            key={form.key("remindDaysBefore")}
+            data={selectReminderOptions}
+            {...form.getInputProps("remindDaysBefore")}
+            allowDeselect={false}
           />
         </Flex>
         <Button className={styles.submitButton} type="submit" mt="sm">

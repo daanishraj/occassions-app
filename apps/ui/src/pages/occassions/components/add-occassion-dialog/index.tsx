@@ -2,7 +2,16 @@ import { Button, Flex, Modal, Select, TextInput } from "@mantine/core";
 import { AddOccasion, Month, OccasionType } from "@occasions/types";
 import React from "react";
 import useCreateOccasion from "../../hooks/use-create-occasion";
-import { selectDayOptions, selectMonthOptions, selectOccassionOptions } from "../../types";
+import {
+  REMINDER_FIELD_DESCRIPTION,
+  REMINDER_FIELD_LABEL,
+  reminderToSelectValue,
+  selectDayOptions,
+  selectMonthOptions,
+  selectOccassionOptions,
+  selectReminderOptions,
+  selectValueToReminder,
+} from "../../types";
 import styles from "./styles.module.css";
 
 type Props = {
@@ -59,8 +68,16 @@ const AddOccasionDialog = ({ opened, onClose, userId }: Props) => {
 
   const onSelectDay = (value: string | null) => value && setNewOccasion({ ...newOccassion, day: Number(value) });
 
+  const onSelectReminder = (value: string | null) =>
+    setNewOccasion({ ...newOccassion, remindDaysBefore: selectValueToReminder(value) });
+
   const handleAdd = async () => {
-    addOccasion({...newOccassion, userId, day: Number(newOccassion.day) } as AddOccasion);
+    addOccasion({
+      ...newOccassion,
+      userId,
+      day: Number(newOccassion.day),
+      remindDaysBefore: newOccassion.remindDaysBefore ?? null,
+    } as AddOccasion);
   };
 
   return (
@@ -100,6 +117,14 @@ const AddOccasionDialog = ({ opened, onClose, userId }: Props) => {
           value={newOccassion.day?.toString()}
           onChange={onSelectDay}
           withAsterisk
+        />
+        <Select
+          label={REMINDER_FIELD_LABEL}
+          description={REMINDER_FIELD_DESCRIPTION}
+          data={selectReminderOptions}
+          value={reminderToSelectValue(newOccassion.remindDaysBefore)}
+          onChange={onSelectReminder}
+          allowDeselect={false}
         />
       </Flex>
       <Button

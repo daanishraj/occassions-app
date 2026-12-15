@@ -38,6 +38,7 @@ describe('Occassions Page', () => {
       occasionType: OccasionType.BIRTHDAY,
       month: Month.JANUARY,
       day: 15,
+      remindDaysBefore: 3,
     },
     {
       id: '2',
@@ -46,6 +47,7 @@ describe('Occassions Page', () => {
       occasionType: OccasionType.ANNIVERSARY,
       month: Month.MARCH,
       day: 20,
+      remindDaysBefore: null,
     },
     {
       id: '3',
@@ -54,6 +56,7 @@ describe('Occassions Page', () => {
       occasionType: OccasionType.BIRTHDAY,
       month: Month.JANUARY,
       day: 25,
+      remindDaysBefore: null,
     },
   ];
 
@@ -401,6 +404,7 @@ describe('Occassions Page', () => {
           occasionType: OccasionType.BIRTHDAY,
           month: Month.MARCH,
           day: 15,
+          remindDaysBefore: null,
         },
         {
           id: '2',
@@ -409,6 +413,7 @@ describe('Occassions Page', () => {
           occasionType: OccasionType.BIRTHDAY,
           month: Month.JANUARY,
           day: 15,
+          remindDaysBefore: null,
         },
         {
           id: '3',
@@ -417,6 +422,7 @@ describe('Occassions Page', () => {
           occasionType: OccasionType.BIRTHDAY,
           month: Month.FEBRUARY,
           day: 15,
+          remindDaysBefore: null,
         },
       ];
 
@@ -444,5 +450,67 @@ describe('Occassions Page', () => {
       });
     });
   });
-});
 
+  describe('Advance reminders', () => {
+    beforeEach(() => {
+      mockUseGetOccasion.mockReturnValue({
+        data: mockOccasions,
+        isLoading: false,
+        isError: false,
+        error: null,
+      });
+    });
+
+    it('shows a Reminder column with the lead time, or "–" when none is set', async () => {
+      render(<Occassions />);
+
+      await waitFor(() => {
+        expect(screen.getByRole('columnheader', { name: 'Reminder' })).toBeInTheDocument();
+      });
+
+      const rows = screen.getByTestId('occasions-table').querySelectorAll('tbody tr');
+      const rowFor = (name: string) => Array.from(rows).find((row) => row.textContent?.includes(name));
+
+      expect(rowFor(firstName)).toHaveTextContent('3 days before');
+      expect(rowFor(secondName)).toHaveTextContent('–');
+    });
+  });
+
+  describe('Sorting by month and day', () => {
+    it('sorts by month, then by day within the month', async () => {
+      const occasion = (id: string, name: string, month: Month, day: number): Occasion => ({
+        id,
+        userId: mockUserId,
+        name,
+        occasionType: OccasionType.BIRTHDAY,
+        month,
+        day,
+        remindDaysBefore: null,
+      });
+
+      mockUseGetOccasion.mockReturnValue({
+        data: [
+          occasion('1', 'March 20', Month.MARCH, 20),
+          occasion('2', 'March 5', Month.MARCH, 5),
+          occasion('3', 'January 31', Month.JANUARY, 31),
+          occasion('4', 'March 12', Month.MARCH, 12),
+        ],
+        isLoading: false,
+        isError: false,
+        error: null,
+      });
+
+      render(<Occassions />);
+
+      await waitFor(() => {
+        const rows = screen.getByTestId('occasions-table').querySelectorAll('tbody tr');
+        expect(Array.from(rows).map((row) => row.querySelector('td')?.textContent)).toEqual([
+          'January 31',
+          'March 5',
+          'March 12',
+          'March 20',
+        ]);
+      });
+    });
+  });
+});

@@ -1,6 +1,6 @@
 # Feature: Advance Reminders
 
-**Status:** Product and technical decisions made · ready to implement
+**Status:** Implemented on `feature/advance-reminders` (3 commits) · awaiting review
 **UI mockup:** https://claude.ai/artifact/112SbLPw1cyhRFPELfy57a
 
 ## Open items
@@ -140,3 +140,26 @@ Work happens on branch `feature/advance-reminders`, in three chunks with one com
   - Dry run for Dec 19: Markolf's 3-day heads-up ✓
   - **Real SMS failed at Twilio** (error 21659: the `From` number is not valid for this account or country). This is a local `.env` config issue, not the code; the script logged the failure and continued. See Open items.
 - **Lint:** not run. ESLint fails to load the repo config (`eslint-config-prettier` missing). This was already broken before this work; see Open items.
+- **Note:** at this commit the UI does not type-check, because `Occasion` now requires `remindDaysBefore`. Chunk 3 fixes it. This is a side effect of committing layer by layer.
+
+### Chunk 3 · UI
+- **Helpers** (`pages/occassions/types/index.tsx`):
+  - `selectReminderOptions` (None + `REMINDER_OPTIONS`) and `formatReminder` ("1 day before", "3 days before", "–").
+  - Converters between the select's string values and the API value (`"none"` ↔ `null`).
+- **Add dialog:**
+  - New "Remind me in advance" select with the hint "You'll also get a text on the day itself."
+  - Defaults to None (P5) and sends `remindDaysBefore` as a number or `null`.
+  - Wired into the existing `useState` pattern (T5).
+- **Edit dialog:**
+  - The same select, pre-filled from the saved value.
+  - Wired into the existing `useForm` pattern (T5).
+- **Table:**
+  - New "Reminder" column (P9).
+  - The edit icon now passes the whole occasion, so the reminder reaches the Edit dialog.
+- **Sort:** by month, then by day (P10).
+- **Tests:** 18 passing (3 skipped tests were already skipped before this work). 8 are new:
+  - The Reminder column shows the lead time or "–".
+  - Rows sort by month then day.
+  - Add: defaults to None and sends `null`; sends a chosen value as a number; offers exactly the five options.
+  - Edit: pre-filled; changing to None sends `null`; changing the value sends the new number.
+- **Checks:** type-check clean; production build (`vite build`) succeeds; API suite still 51/51.

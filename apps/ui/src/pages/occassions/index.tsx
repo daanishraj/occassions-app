@@ -61,10 +61,11 @@ const Occassions = () => {
 
   const sortedOccasions = React.useMemo(() => {
     return [...filteredOccassions].sort((a, b) => {
+      // Calendar order: by month, then by day within the month.
       const indexA = selectMonthOptions.indexOf(a.month);
       const indexB = selectMonthOptions.indexOf(b.month);
 
-      return indexA - indexB;
+      return indexA - indexB || a.day - b.day;
     });
   }, [filteredOccassions, selectMonthOptions]);
 

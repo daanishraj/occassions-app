@@ -43,4 +43,10 @@ model Occasion {
   occasionType  OccasionType
   month         Month
   day           Int
+  // Days before the occasion to send a heads-up SMS (1, 3, 7 or 14).
+  // null = no advance reminder; allowed values are enforced by the shared Zod schema.
+  remindDaysBefore Int?
+
+  // The daily notifications script looks up occasions by (month, day).
+  @@index([month, day])
 }

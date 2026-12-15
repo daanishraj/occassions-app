@@ -29,6 +29,9 @@ export default defineConfig({
     environment: 'node',
     setupFiles: ['./tests/setup-vitest.ts'],
     include: ['tests/**/*.test.ts', 'src/**/*.test.ts'],
+    // All test files share one test database, and each file's teardown truncates
+    // every table, so files must run one after another, not in parallel.
+    fileParallelism: false,
     env: {
       DATABASE_URL: process.env.DATABASE_URL_TEST,
     },

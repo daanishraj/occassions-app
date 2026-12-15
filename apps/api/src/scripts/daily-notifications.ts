@@ -1,120 +1,132 @@
-import { OccasionType, PrismaClient } from '@prisma/client';
+import { PrismaClient } from '@prisma/client';
 import dotenv from 'dotenv';
 import { dailyNotificationsLogger } from '../utils/dailyNotificationsLogger';
 import { createClerkService, UserInfo } from './utils/clerk';
-import { DateUtils } from './utils/date-utils';
+import { buildMessage, findDueOccasions, groupByUser } from './utils/due-occasions';
 import { createTwilioService } from './utils/twilio';
 dotenv.config();
 
-interface OccasionGroup {
-  occasionType: OccasionType;
-  names: string[];
+export interface RunOptions {
+  /** The day to send for. Only the UTC date part is used. */
+  today: Date;
+  /** Log the messages instead of sending them. */
+  dryRun: boolean;
+  /** Only process this Clerk user ID (for testing against real data). */
+  onlyUserId?: string;
 }
 
-interface UserOccasions {
-  userId: string;
-  phoneNumber: string | null;
-  occasions: OccasionGroup[];
+/**
+ * Parse the command-line flags:
+ *   --dry-run           print messages instead of sending SMS
+ *   --date=YYYY-MM-DD   pretend today is this date (UTC)
+ *   --user=<clerkId>    only process this user
+ * With no flags, behaviour is unchanged: today's date, real SMS, all users.
+ */
+export function parseCliArgs(argv: string[], now: Date = new Date()): RunOptions {
+  const valueOf = (flag: string) => argv.find((arg) => arg.startsWith(`${flag}=`))?.split('=')[1];
+
+  const dateArg = valueOf('--date');
+  let today = now;
+  if (dateArg !== undefined) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateArg)) {
+      throw new Error(`Invalid --date "${dateArg}": expected YYYY-MM-DD`);
+    }
+    today = new Date(`${dateArg}T00:00:00Z`);
+    if (Number.isNaN(today.getTime()) || today.toISOString().slice(0, 10) !== dateArg) {
+      throw new Error(`Invalid --date "${dateArg}": not a real calendar date`);
+    }
+  }
+
+  return {
+    today,
+    dryRun: argv.includes('--dry-run'),
+    onlyUserId: valueOf('--user'),
+  };
 }
 
 class DailyNotificationService {
-  private prisma: PrismaClient;
-  private twilioService: ReturnType<typeof createTwilioService>;
-  private clerkService: ReturnType<typeof createClerkService>;
-
-  constructor() {
-    this.prisma = new PrismaClient();
-    this.twilioService = createTwilioService();
-    this.clerkService = createClerkService();
-  }
+  private prisma = new PrismaClient();
+  private clerkService = createClerkService();
 
   private formatUserName(userInfo: UserInfo): string {
     if (userInfo.firstName && userInfo.lastName) {
       return `${userInfo.firstName} ${userInfo.lastName}`;
-    } 
+    }
     if (userInfo.firstName) {
       return userInfo.firstName;
-    } 
+    }
     if (userInfo.lastName) {
       return userInfo.lastName;
-    } 
+    }
     return userInfo.userId;
   }
 
-  async run(): Promise<void> {
+  async run({ today, dryRun, onlyUserId }: RunOptions): Promise<void> {
     // Clear the log file at the start of each script run
     dailyNotificationsLogger.clearLogFile();
     dailyNotificationsLogger.info('Starting daily notification script...');
-    
+    if (dryRun) {
+      dailyNotificationsLogger.info('DRY RUN: messages will be logged, not sent.');
+    }
+
+    // Twilio is only needed when actually sending.
+    const twilioService = dryRun ? null : createTwilioService();
+
     try {
-      const today = DateUtils.getTodayDateInfo();
-      dailyNotificationsLogger.info(`Checking for occasions on ${DateUtils.formatDateInfo(today)}`);
+      dailyNotificationsLogger.info(`Checking for occasions due on ${today.toISOString().slice(0, 10)} (UTC)`);
 
-      // Get all unique user IDs from the database
-      const userIds = await this.getAllUserIds();
-      dailyNotificationsLogger.info(`Found ${userIds.length} unique users in database`);
-
-      if (userIds.length === 0) {
-        dailyNotificationsLogger.info('No users found in database. Exiting.');
-        return;
+      // 1. Everything due today, across all users: on-the-day + heads-ups (one query).
+      let dueItems = await findDueOccasions(this.prisma, today);
+      if (onlyUserId) {
+        dueItems = dueItems.filter((item) => item.userId === onlyUserId);
+        dailyNotificationsLogger.info(`Only processing user ${onlyUserId}`);
       }
 
-      // Get phone numbers for all users
-      const allUsersInfo = await this.clerkService.getAllUsersInfo(userIds);
-      dailyNotificationsLogger.info(`Retrieved phone numbers for ${allUsersInfo.length} users`);
+      // 2. Group by user, so each user gets one combined SMS.
+      const byUser = groupByUser(dueItems);
+      dailyNotificationsLogger.info(`Found ${dueItems.length} due occasion(s) for ${byUser.size} user(s)`);
 
       let usersProcessed = 0;
       let messagesSent = 0;
 
-      // Process each user
-      for (const userInfo of allUsersInfo) {
+      for (const [userId, items] of byUser) {
+        usersProcessed++;
         try {
-          usersProcessed++;
+          // 3. Clerk lookup only for users with something due.
+          const userInfo = await this.clerkService.getUserInfo(userId);
           const userName = this.formatUserName(userInfo);
-          dailyNotificationsLogger.info(`Processing user ${usersProcessed}/${userIds.length}: ${userName}`);
+          dailyNotificationsLogger.info(`Processing user ${usersProcessed}/${byUser.size}: ${userName}`);
 
           if (!userInfo.phoneNumber) {
             dailyNotificationsLogger.info(`No phone number found for user ${userName}. Skipping.`);
             continue;
           }
 
-          // Get today's occasions for this user
-          const userOccasions = await this.getTodaysOccasionsForUser(userInfo.userId, today);
-          
-          if (userOccasions.length === 0) {
-            dailyNotificationsLogger.info(`No occasions found for user ${userName} today. Skipping.`);
+          // 4. Build one message and send it (or log it in a dry run).
+          const message = buildMessage(items);
+
+          if (!twilioService) {
+            dailyNotificationsLogger.info(`[dry run] Would send to ${userInfo.phoneNumber}:\n${message}`);
             continue;
           }
 
-          // Group occasions by type
-          const occasionGroups = this.groupOccasionsByType(userOccasions);
-          
-          // Send message if there are occasions
-          if (occasionGroups.length > 0) {
-            const message = this.constructMessage(occasionGroups);
-            const success = await this.twilioService.sendSMS(userInfo.phoneNumber, message);
-            
-            if (success) {
-              messagesSent++;
-              dailyNotificationsLogger.info(`Message sent successfully to user ${userName}`);
-            } else {
-              dailyNotificationsLogger.error(`Failed to send message to user ${userName}`);
-            }
+          const success = await twilioService.sendSMS(userInfo.phoneNumber, message);
+          if (success) {
+            messagesSent++;
+            dailyNotificationsLogger.info(`Message sent successfully to user ${userName}`);
+          } else {
+            dailyNotificationsLogger.error(`Failed to send message to user ${userName}`);
           }
-
         } catch (error) {
-          const userName = this.formatUserName(userInfo);
-          dailyNotificationsLogger.error(`Error processing user ${userName}:`, error);
+          dailyNotificationsLogger.error(`Error processing user ${userId}:`, error);
           // Continue to next user
         }
       }
 
-      // Log final statistics
       dailyNotificationsLogger.info(`Script completed successfully.`);
       dailyNotificationsLogger.info(`Users processed: ${usersProcessed}`);
       dailyNotificationsLogger.info(`Users sent messages: ${messagesSent}`);
       dailyNotificationsLogger.info(`Logs saved to: ${dailyNotificationsLogger.logFilePath}`);
-
     } catch (error) {
       dailyNotificationsLogger.error('Fatal error in daily notification script:', error);
       throw error;
@@ -122,66 +134,13 @@ class DailyNotificationService {
       await this.prisma.$disconnect();
     }
   }
-
-  private async getAllUserIds(): Promise<string[]> {
-    const occasions = await this.prisma.occasion.findMany({
-      select: { userId: true },
-      distinct: ['userId'],
-    });
-    
-    return occasions.map(occasion => occasion.userId);
-  }
-
-  private async getTodaysOccasionsForUser(userId: string, today: { month: any; day: number }) {
-    return await this.prisma.occasion.findMany({
-      where: {
-        userId,
-        month: today.month,
-        day: today.day,
-      },
-      select: {
-        name: true,
-        occasionType: true,
-      },
-    });
-  }
-
-  private groupOccasionsByType(occasions: Array<{ name: string; occasionType: OccasionType }>): OccasionGroup[] {
-    const groups = new Map<OccasionType, string[]>();
-
-    for (const occasion of occasions) {
-      if (!groups.has(occasion.occasionType)) {
-        groups.set(occasion.occasionType, []);
-      }
-      groups.get(occasion.occasionType)!.push(occasion.name);
-    }
-
-    return Array.from(groups.entries()).map(([occasionType, names]) => ({
-      occasionType,
-      names,
-    }));
-  }
-
-  private constructMessage(occasionGroups: OccasionGroup[]): string {
-    const messageParts: string[] = [];
-
-    for (const group of occasionGroups) {
-      if (group.names.length > 0) {
-        const namesList = group.names.join(', ');
-        const occasionTypeText = group.occasionType.toLowerCase();
-        messageParts.push(`These lovely people have their ${occasionTypeText} today! \n${namesList}`);
-      }
-    }
-
-    return messageParts.join('\n\n');
-  }
 }
 
 async function main() {
-  const service = new DailyNotificationService();
-  
   try {
-    await service.run();
+    const options = parseCliArgs(process.argv);
+    const service = new DailyNotificationService();
+    await service.run(options);
     dailyNotificationsLogger.info('Daily notification script completed successfully');
   } catch (error) {
     dailyNotificationsLogger.error('Daily notification script failed:', error);

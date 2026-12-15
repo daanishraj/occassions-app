@@ -33,6 +33,85 @@ describe("/occasions", () => {
     });
   });
 
+  describe("remindDaysBefore (advance reminders)", () => {
+    const base = {
+      userId: testUserId,
+      name: "Reminder Test",
+      occasionType: OccasionType.Birthday,
+      month: Month.March,
+      day: 10,
+    };
+    const post = (body: object) =>
+      request(app).post(path).set("Authorization", `Bearer ${testUserId}`).send(body);
+    const put = (id: string, body: object) =>
+      request(app).put(`${path}/${id}`).set("Authorization", `Bearer ${testUserId}`).send(body);
+
+    it.each([1, 3, 7, 14])("POST accepts %i and stores it", async (days) => {
+      const response = await post({ ...base, remindDaysBefore: days });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toHaveProperty("remindDaysBefore", days);
+    });
+
+    it("POST without the field stores null (no reminder)", async () => {
+      const response = await post(base);
+
+      expect(response.status).toBe(200);
+      expect(response.body).toHaveProperty("remindDaysBefore", null);
+    });
+
+    it.each([[5], [0], [-3], ["3"], [3.5]])("POST rejects %j with 400", async (value) => {
+      const response = await post({ ...base, remindDaysBefore: value });
+
+      expect(response.status).toBe(400);
+    });
+
+    it("GET returns the field", async () => {
+      await post({ ...base, name: "Reminder GET Test", remindDaysBefore: 7 });
+
+      const response = await request(app).get(path).set("Authorization", `Bearer ${testUserId}`);
+      const saved = response.body.find((o: { name: string }) => o.name === "Reminder GET Test");
+
+      expect(saved).toHaveProperty("remindDaysBefore", 7);
+    });
+
+    describe("PUT", () => {
+      let id: string;
+      const { userId: _userId, ...editBase } = base;
+
+      beforeEach(async () => {
+        id = (await post({ ...base, remindDaysBefore: 3 })).body.id;
+      });
+
+      it("changes the lead time", async () => {
+        const response = await put(id, { ...editBase, remindDaysBefore: 14 });
+
+        expect(response.status).toBe(200);
+        expect(response.body).toHaveProperty("remindDaysBefore", 14);
+      });
+
+      it("null clears the reminder", async () => {
+        const response = await put(id, { ...editBase, remindDaysBefore: null });
+
+        expect(response.status).toBe(200);
+        expect(response.body).toHaveProperty("remindDaysBefore", null);
+      });
+
+      it("omitting the field leaves it unchanged (older clients keep working)", async () => {
+        const response = await put(id, { ...editBase, name: "Renamed" });
+
+        expect(response.status).toBe(200);
+        expect(response.body).toHaveProperty("remindDaysBefore", 3);
+      });
+
+      it("rejects an invalid value with 400", async () => {
+        const response = await put(id, { ...editBase, remindDaysBefore: 2 });
+
+        expect(response.status).toBe(400);
+      });
+    });
+  });
+
   describe("PUT /:id", () => {
     let occasionId: string;
 

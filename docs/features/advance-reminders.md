@@ -5,6 +5,10 @@
 
 ## Open items
 - **Cron time on Render** (owner: Daanish). Check what time the daily job runs. It affects how "N days before" feels in different timezones. Does not block implementation.
+- **Deploy order on Render.** If the cron job runs the new script before the API deploy has migrated the DB, the query fails on a missing column and that day's SMS are not sent. Confirm that the migration runs first.
+- **Twilio `From` number** in the local `apps/api/.env` was rejected (error 21659), so no real SMS has been verified end to end yet. Check the number is a Twilio number on this account and can send to +49.
+- **ESLint is broken repo-wide**: the root `.eslintrc.cjs` extends `prettier`, but `eslint-config-prettier` is not installed. Already broken before this feature.
+- **Node version:** local Node 24 vs pinned Node 20 (`.nvmrc`).
 **Started:** 2026-12-15
 
 ## Summary
@@ -110,3 +114,29 @@ Work happens on branch `feature/advance-reminders`, in three chunks with one com
   - the index covers `(month, day)` in that order
 - **Test config** (`apps/api/vitest.config.mts`): `fileParallelism: false`. All test files share one test DB, and each file's teardown truncates every table, so running files in parallel would let one file wipe another's data mid-run.
 - **Result:** 10/10 API tests pass (6 existing + 4 new); type-check is clean.
+
+### Chunk 2 · API and daily script
+- **Shared types** (`packages/types`):
+  - `REMINDER_OPTIONS = [1, 3, 7, 14]` is the single source of truth for the API, the UI and the script.
+  - `remindDaysBefore` is one of those values or `null`. It's optional on Add (omitted means `null`) and optional on Edit (omitted leaves the stored value unchanged, so older clients keep working).
+- **Controller:**
+  - `addOccasion` now saves `parseResult.data` instead of `req.body`.
+  - Both Add and Edit save the new field.
+- **Script:** restructured "due first, then users" (T1, T3).
+  - New `src/scripts/utils/due-occasions.ts` holds pure functions: `getDueTargets(today)`, `buildDueWhere`, `labelDueOccasions`, `groupByUser`, `buildMessage`, plus `findDueOccasions` (the one DB query).
+  - Clerk is now called only for users who have something due.
+  - Dates are computed in UTC.
+  - Removed the unused `date-utils.ts`.
+- **CLI flags:** `--dry-run`, `--date=YYYY-MM-DD` and `--user=<clerkId>`. With no flags, behaviour is unchanged.
+- **Message format:**
+  - Today's occasions come first, grouped by type. The existing wording is kept, except the stray space before the line break is removed.
+  - Then a `Coming up:` section with heads-ups, soonest first (P6, P12, P13).
+- **Tests (51 in total, all passing):**
+  - Unit: date targets, including month and year rollover and Feb 29 in leap and non-leap years; labelling; grouping; message building; CLI parsing.
+  - Integration: the real query against the test DB, including year wrap and Feb 29.
+  - API: 1/3/7/14 accepted; 5/0/-3/"3"/3.5 rejected; null clears the reminder; an omitted field is left unchanged; GET returns the field.
+- **Manual end-to-end** (dev DB, test Clerk instance, `--user` limited to Daanish's account; temporary reminders set, then reverted):
+  - Dry run for Dec 23: "Coming up: Sophia Waldvogel's birthday tomorrow (December 24) / Gigi Bartha's birthday in 7 days (December 30)" ✓
+  - Dry run for Dec 19: Markolf's 3-day heads-up ✓
+  - **Real SMS failed at Twilio** (error 21659: the `From` number is not valid for this account or country). This is a local `.env` config issue, not the code; the script logged the failure and continued. See Open items.
+- **Lint:** not run. ESLint fails to load the repo config (`eslint-config-prettier` missing). This was already broken before this work; see Open items.

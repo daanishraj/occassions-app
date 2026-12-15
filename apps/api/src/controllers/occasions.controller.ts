@@ -30,14 +30,16 @@ const addOccasion = async (req: Request, res: Response) => {
     logger.error("Invalid payload - missing or incorrect fields!");
     return res.status(400).json({ error: "some fields are missing or incorrect", details: parseResult.error.errors });
   }
-  const { name, occasionType, month, day } = req.body;
+  // Read from the validated data, not req.body, so only checked values are saved.
+  const { name, occasionType, month, day, remindDaysBefore } = parseResult.data;
   const newOccasion = await prisma.occasion.create({
     data: {
       userId,
       name,
       occasionType,
       month,
-      day
+      day,
+      remindDaysBefore: remindDaysBefore ?? null,
     },
   })
   res.json(newOccasion);
@@ -56,7 +58,7 @@ const editOccasion = async (req: Request, res: Response) => {
     return res.status(400).json({ error: "Some fields are missing or incorrect", details: parseResult.error.errors });
   }
 
-  const { name, occasionType, month, day } = parseResult.data;
+  const { name, occasionType, month, day, remindDaysBefore } = parseResult.data;
 
   try {
     const existingOccasion = await prisma.occasion.findUnique({
@@ -79,6 +81,8 @@ const editOccasion = async (req: Request, res: Response) => {
         occasionType,
         month,
         day,
+        // undefined (omitted) leaves the stored value unchanged; null clears it.
+        remindDaysBefore,
       },
     });
 
